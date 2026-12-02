@@ -481,6 +481,14 @@ button.nxhd{width:calc(100% - 8px);border:0;background:none;font-family:inherit;
 .gpick{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto}
 .gpick button{display:flex;justify-content:space-between;gap:10px;padding:12px 14px;border:0;border-radius:12px;background:var(--soft);color:var(--tx);font-family:inherit;font-size:14px;text-align:left;cursor:pointer}
 .gpick button .mono{color:var(--mut)}
+.gpick button small{color:var(--mut);font-size:11px;margin-right:4px}
+.nxover{font-size:12px;color:var(--mut);padding:6px 2px 2px}
+.tsmv:empty{display:none}
+.tsmv{margin-top:12px;box-shadow:inset 0 1px 0 var(--line);padding-top:10px}
+.tsmv-t{font-size:12px;color:var(--mut);margin-bottom:6px}
+.tsmv-b{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tsmv-b button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:0;border-radius:10px;background:var(--soft);color:var(--tx);font-family:inherit;font-size:13px;text-align:left;cursor:pointer;min-width:0}
+.tsmv-b button span{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .goba{display:block;margin:2px 0 4px auto;border:0;background:none;color:var(--mut);font-family:inherit;font-size:11.5px;padding:4px 2px;cursor:pointer;opacity:.75}
 </style>
 <link id="lnkMan" rel="manifest" href="manifest.webmanifest">
@@ -603,11 +611,13 @@ button.nxhd{width:calc(100% - 8px);border:0;background:none;font-family:inherit;
     <div class="err" id="tsErr"></div>
     <div class="sheet-a"><button id="tsCancel" type="button">Cancel</button><button id="tsSave" class="pri" type="button">Save</button></div>
     <div class="sheet-a sheet-sub"><button id="tsDrop" type="button" class="bad">Cancel upgrade</button><button id="tsDone" type="button" class="ok">Mark done ✓</button></div>
+    <div class="tsmv" id="tsMove"></div>
   </div></div>
   <div id="gsheet" class="sheet"><div class="sheet-c" role="dialog" aria-label="Goblin builder">
     <div class="sheet-t">Which upgrade is the <b>goblin builder</b> on?</div>
     <div class="gpick" id="gsList"></div>
     <div class="sheet-a"><button id="gsCancel" type="button">Cancel</button><button id="gsTime" type="button">Set a time instead</button></div>
+    <div class="sheet-a"><button id="gsFree" type="button">Nothing yet</button></div>
   </div></div>
   <div id="psheet" class="sheet"><div class="sheet-c" role="dialog" aria-label="Add to plan">
     <div class="sheet-t" id="pkT"></div>
@@ -860,22 +870,9 @@ function compute(v, now){
   }
   const builders = owned(1000015) + (owned(1000064) ? 1 : 0);
   const G = (S.plan[v.tag] || S.plan[S.cur] || {}).gob || {}, nowS = Math.floor(Date.now() / 1000);
-  const gob = { b: G.b > nowS ? G.b : 0, l: G.l > nowS ? G.l : 0, bj: "" };
-  // goblin builder put on one upgrade: he stays until that upgrade is done
-  if (gob.b && G.bj) { const j = gobFind(G.bj, rows); if (j) gob.bj = G.bj; else gob.b = 0; }
+  // goblin builder: 1 = here until removed, or an end time if one was set
+  const gob = { b: G.b === 1 || G.b > nowS ? G.b : 0, l: G.l > nowS ? G.l : 0 };
   return { t, rows, ups, cats, builders, gob, age };
-}
-// "id:ix:level" of the upgrade the goblin builder is on; matches the busy job (same slot first, else same level)
-function gobFind(k, rows){
-  const [gi, gx, gl] = String(k).split(":").map(Number), r = rows.find(r => r.o.i === gi);
-  if (!r) return null;
-  const x = r.inst.find(x => x.up && x.ix === gx) || r.inst.find(x => x.up && x.l === gl);
-  return x ? { r, x } : null;
-}
-function isGobJob(R, j){
-  if (!R.gob || !R.gob.bj) return false;
-  const g = gobFind(R.gob.bj, R.rows);
-  return !!g && g.r === j.r && g.x === j.x;
 }
 
 const pct = c => c.tot ? Math.floor(1000 * (1 - c.rem / c.tot)) / 10 : 100;
@@ -982,31 +979,48 @@ const PIN_GROUPS = ["Heroes", "Defenses", "Traps", "Army", "Collectors", "Storag
 const LAB_GROUPS = ["Troops", "Spells", "Sieges"];
 const pinMatch = (pin, o) => !!pin && (pin === "g:" + o.g || pin === "i:" + o.i);
 const pinName = pin => !pin ? "Any" : pin.startsWith("g:") ? pin.slice(2) : (BY[+pin.slice(2)] || {}).n || "?";
+let PLACE = null; // { tag, i, l, s }: an upgrade just started from builder s goes on that builder
 function planInfo(v, R){
   const P = plan(S.cur), rowBy = {}, virt = {};
   R.rows.forEach(r => { if (!r.o.i) return; rowBy[r.o.i] = r; virt[r.o.i] = r.inst.map(x => x.up ? x.l + 1 : x.l); });
   const apply = q => { const r = rowBy[q.i], a = virt[q.i]; if (!r || !a || q.l >= r.M) return false; const k = a.indexOf(q.l); if (k < 0) return false; a[k]++; return true; };
   let changed = false;
   ["b", "l", "p"].forEach(w => { const keep = P[w].filter(apply); if (keep.length !== P[w].length) { P[w] = keep; changed = true; } });
-  if (changed) savePlan(S.cur);
-  // Builder slots (handles extra goblin builder if more active than R.builders)
+  // Builder slots: fixed builders. Each builder keeps the upgrade it's on (saved in P.asg as "id:ix:level")
+  // until that upgrade finishes; a new upgrade goes on a free builder and can be moved. Slot NB is the goblin builder.
   const busyB = [];
   R.rows.forEach(r => { if (isBld(r.o)) r.inst.forEach(x => { if (x.up) busyB.push({ r, x }); }); });
   busyB.sort((a, b) => a.x.left - b.x.left);
-  const N = AOof(v) ? 0 : Math.max((R.builders || 0) + (R.gob && R.gob.b ? 1 : 0), busyB.length);
-  const slots = Array.from({ length: N }, (_, i) => ({ i, extra: i >= (R.builders || 0), pin: P.pins[i] || "", job: null, free: 0, q: [] }));
-  const lastEnd = {};
-  const gs = slots.find(s => s.extra), gi = gs ? busyB.findIndex(bj => isGobJob(R, bj)) : -1;
-  if (gi >= 0) { const bj = busyB.splice(gi, 1)[0]; gs.job = bj; gs.free = bj.x.left; gs.gob = true; if (bj.r.n === 1) lastEnd[bj.r.o.i] = bj.x.left; }
-  const reg = slots.filter(s => !s.extra), ext = slots.filter(s => s.extra);
-  busyB.forEach(bj => {
-    const s = reg.find(s => !s.job && pinMatch(s.pin, bj.r.o)) || reg.find(s => !s.job && !s.pin) || reg.find(s => !s.job) || ext.find(s => !s.job);
-    if (s) { s.job = bj; s.free = bj.x.left; }
-    if (bj.r.n === 1) lastEnd[bj.r.o.i] = bj.x.left;
-  });
+  const NB = R.builders || 0, live = !AOof(v);
+  const N = live ? NB + (R.gob && R.gob.b ? 1 : 0) : 0;
+  const slots = Array.from({ length: N }, (_, i) => ({ i, gob: i >= NB, extra: i >= NB, pin: P.pins[i] || "", job: null, free: 0, q: [] }));
+  const over = [], lastEnd = {};
+  if (live) {
+    const jk = j => j.r.o.i + ":" + j.x.ix + ":" + j.x.l;
+    if (!Array.isArray(P.asg)) { P.asg = []; const G = P.gob || {}; if (G.bj && N > NB) P.asg[NB] = G.bj; changed = true; }
+    if (P.asg.length > N) { P.asg.length = N; changed = true; }
+    const pool = busyB.slice(), keys = slots.map(s => String(P.asg[s.i] || "").split(":").map(Number));
+    // same copy first, then the same building at the same level (copy numbers can shift after an export)
+    [true, false].forEach(exact => slots.forEach((s, n) => {
+      const k = keys[n]; if (s.job || !P.asg[s.i]) return;
+      const at = pool.findIndex(j => j.r.o.i === k[0] && j.x.l === k[2] && (!exact || j.x.ix === k[1]));
+      if (at >= 0) s.job = pool.splice(at, 1)[0];
+    }));
+    slots.forEach(s => { const want = s.job ? jk(s.job) : ""; if ((P.asg[s.i] || "") !== want) { P.asg[s.i] = want; changed = true; } });
+    // an upgrade on no builder yet: the builder it was started from, else a free builder on its lane, else any free one
+    const pend = PLACE && PLACE.tag === S.cur ? PLACE : null;
+    pool.forEach(j => {
+      const free = slots.filter(s => !s.job), reg = free.filter(s => !s.gob);
+      const s = (pend && pend.i === j.r.o.i && pend.l === j.x.l ? free.find(s => s.i === pend.s) : null)
+        || reg.find(s => pinMatch(s.pin, j.r.o)) || reg.find(s => !s.pin) || reg[0] || free[0];
+      if (s) { s.job = j; P.asg[s.i] = jk(j); changed = true; } else over.push(j);
+    });
+    slots.forEach(s => { if (s.job) { s.free = s.job.x.left; if (s.job.r.n === 1) lastEnd[s.job.r.o.i] = s.job.x.left; } });
+  }
+  if (changed) savePlan(S.cur);
   const bq = P.b.map((q, qi) => {
     const r = rowBy[q.i], t = (r.o.t || [])[q.l] || 0, co = (r.o.co || [])[q.l] || 0;
-    const own = typeof q.s === "number" ? slots.find(s => s.i === q.s && !s.extra) : null;
+    const own = typeof q.s === "number" ? slots.find(s => s.i === q.s) : null;
     let cand = own ? [own] : slots.filter(s => !s.extra && pinMatch(s.pin, r.o));
     if (!cand.length) cand = slots.filter(s => !s.extra && !s.pin);
     if (!cand.length) cand = slots.filter(s => !s.extra);
@@ -1064,7 +1078,7 @@ function planInfo(v, R){
   const qP = new Set(P.p.map(q => q.i));
   if (petSlot.pin && !petSlot.q.length) petSlot.auto = bestAuto(petSlot.pin, isPet, qP);
 
-  return { P, N, slots, bq, labSlots, lq, petSlot, pq, virt, rowBy };
+  return { P, N, NB, slots, over, bq, labSlots, lq, petSlot, pq, virt, rowBy };
 }
 const AOof = v => !!(v && v.apiOnly);
 function alertsTab(v, R, now){
@@ -1132,7 +1146,7 @@ function nextSection(v, R, now){
     const nm = `<b class="sl-nm">${o.name}</b>`;
     const nowHtml = o.job ? `<button class="sl-now" data-act="settime" data-q="${o.job.r.o.i || "weapon"}" data-lv="${o.job.x.l}" data-ix="${o.job.x.ix}" data-n="${esc(o.job.r.o.n)}" data-left="${Math.round(o.job.x.left)}" title="Tap to edit or finish">${nm}<span class="sl-up">${esc(o.job.r.o.n)} <span class="mono">${o.job.x.l} → ${o.job.x.l + 1}</span></span><span class="sl-tm mono" data-end="${now + Math.round(o.job.x.left)}">${dur(o.job.x.left)}</span></button>`
       : `<div class="sl-now free">${nm}<span class="sl-up">free now</span></div>`;
-    const startBtn = o.start ? `<button class="q" data-act="start" data-q="${o.start.i}" data-lv="${o.start.l}" data-ix="${o.start.ix}" title="Start upgrade">↑</button>` : "";
+    const startBtn = o.start ? `<button class="q" data-act="start" data-q="${o.start.i}" data-lv="${o.start.l}" data-ix="${o.start.ix}"${o.slot !== undefined ? ` data-slot="${o.slot}"` : ""} title="Start upgrade">↑</button>` : "";
     const extra = (o.more || []).map(jx => `<div class="sl-more" data-job="${jx.r.o.i}:${jx.x.ix}"><span>Goblin · ${esc(jx.r.o.n)} <span class="mono">${jx.x.l} → ${jx.x.l + 1}</span></span><span class="mono" data-end="${now + Math.round(jx.x.left)}">${dur(jx.x.left)}</span></div>`).join("");
     const jobKey = j => ` data-job="${j.r.o.i || "weapon"}:${j.x.ix}"`;
     const sels = (o.nextSel || o.pinSel) ? `<div class="sl-f">${o.nextSel ? `<label class="sl-s${o.warn ? " warn" : ""}"${o.warn ? ` title="Working with nothing picked next"` : ""}><span>${o.warn ? "⚠ next" : "next"}</span>${o.nextSel}</label>` : ""}${o.pinSel ? `<label class="sl-s sl-p"><span>on</span>${o.pinSel}</label>` : ""}${startBtn}</div>` : "";
@@ -1149,11 +1163,11 @@ function nextSection(v, R, now){
     if (cq) return { i: cq.i, l: cq.l, ix: -1 };
     return null;
   };
-  const G = R.gob || {}, gj = G.bj ? gobFind(G.bj, R.rows) : null, gobLine = (k, lbl) => G[k]
-    ? `<div class="gobl"><span>${lbl}${k === "b" && gj ? " · on " + esc(gj.r.o.n) : ""} · here <span class="mono" data-end="${G[k]}">${dur(G[k] - now)}</span></span><button type="button" data-gobx="${k}" title="Remove">✕</button></div>`
+  const G = R.gob || {}, gobLine = (k, lbl) => G[k]
+    ? `<div class="gobl"><span>${lbl}${G[k] > 1 ? ` · here <span class="mono" data-end="${G[k]}">${dur(G[k] - now)}</span>` : " · here until you remove him"}</span><button type="button" data-gobx="${k}" title="Remove">✕</button></div>`
     : `<button type="button" class="goba" data-goba="${k}">+ ${lbl.toLowerCase()}</button>`;
   // a builder or the lab that is working with nothing picked next gets a small warning
-  const warnB = I.slots.filter(s => !s.extra && s.job && !s.q.length).length, warnL = I.labSlots.filter(s => s.jobs.length && !s.q.length).length, warnN = warnB + warnL;
+  const warnB = I.slots.filter(s => s.job && !s.q.length).length, warnL = I.labSlots.filter(s => s.jobs.length && !s.q.length).length, warnN = warnB + warnL;
   let h = `<button type="button" class="nxhd" id="nx" data-nxfold="1"><span class="nxt">Next</span>${warnN ? `<span class="nxw">⚠ ${warnN} need${warnN > 1 ? "" : "s"} a next</span>` : ""}<span class="cat-car">${NXOPEN ? "Hide" : "Show"}<i>▾</i></span></button>`;
   if (!NXOPEN) return h;
   h = h.replace('class="nxhd"', 'class="nxhd open"');
@@ -1166,13 +1180,14 @@ function nextSection(v, R, now){
     };
     const cards = I.slots.map(s => {
       const qe = s.q.length ? I.bq[s.q[0]] : null, cq = qe ? qe.q : null, auto = cq ? null : s.auto;
-      return slotCard({ id: "nx-b" + s.i, name: s.extra ? "Goblin" : "B" + (s.i + 1), job: s.job,
-        nextSel: s.extra ? "" : nextSel(`data-bnext="${s.i}"`, isBld, s.pin, cq, auto),
-        pinSel: s.extra ? "" : `<select class="pin${s.pin ? " on" : ""}" data-pin="${s.i}">${pinOpts(s.pin)}</select>`,
-        start: s.extra ? null : startOf(cq, auto, s.job ? s.job.x.left : 0), warn: !s.extra && s.job && !cq });
+      return slotCard({ id: "nx-b" + s.i, name: s.gob ? "Goblin" : "B" + (s.i + 1), job: s.job, slot: s.i,
+        nextSel: nextSel(`data-bnext="${s.i}"`, isBld, s.pin, cq, auto),
+        pinSel: `<select class="pin${s.pin ? " on" : ""}" data-pin="${s.i}">${pinOpts(s.pin)}</select>`,
+        start: startOf(cq, auto, s.job ? s.job.x.left : 0), warn: s.job && !cq });
     }).join("");
-    const nB = (R.builders || 0) + (G.b ? 1 : 0);
-    h += `<div class="sec open nxsec"><div class="head"><span class="nm">Builders</span><span class="pc">${Math.max(0, nB - I.slots.filter(s => s.job).length)}/${nB} free</span></div><div class="body">${cards}${gobLine("b", "Goblin builder")}</div></div>`;
+    // more upgrades running than builders: the extra one is on no builder until it's moved or the goblin is added
+    const overH = I.over.length ? `<div class="nxover">${I.over.length} more running than you have builders${G.b ? "" : ". Add the goblin builder"} or tap one to move it.</div>` + I.over.map((j, k) => slotCard({ id: "nx-o" + k, name: "No builder", job: j })).join("") : "";
+    h += `<div class="sec open nxsec"><div class="head"><span class="nm">Builders</span><span class="pc">${I.slots.filter(s => !s.job).length}/${I.N} free</span></div><div class="body">${cards}${overH}${gobLine("b", "Goblin builder")}</div></div>`;
   }
   // Lab + Squads
   {
@@ -1218,7 +1233,9 @@ function setNext(w, si, val){
   else {
     const [i, l] = val.split(":").map(Number), q = { i, l };
     if (w === "b") q.s = si;
-    if (k >= 0) P[w][k] = q; else P[w].unshift(q);
+    // goes last so a pick that builds on another builder's pick (Air Defense 3 → 4 after 2 → 3) isn't dropped
+    if (k >= 0) P[w].splice(k, 1);
+    P[w].push(q);
     toast(((BY[i] || {}).n || "") + " " + l + " → " + (l + 1) + " is next");
   }
   savePlan(S.cur); render();
@@ -1276,6 +1293,7 @@ function builderData(v, R){
 }
 function builderPopover(v, R, now, c, BD){
   if (!BOPEN || v.apiOnly) return "";
+  const gs = planInfo(v, R).slots.find(s => s.gob), gobJob = gs && gs.job;
   const { bld, lab, pet, freeB, nB } = BD;
   const end0 = bld.length ? now + Math.round(bld[0].x.left) : 0;
   const hdr = freeB > 0 ? `<b>${freeB}/${nB} free</b>${bld.length ? ` · next <b class="mono" data-end="${end0}">${dur(bld[0].x.left)}</b> · ${whenAt(end0)}` : ""}` : (bld.length ? `<b>0/${nB} free</b> · next <b class="mono" data-end="${end0}">${dur(bld[0].x.left)}</b> · ${whenAt(end0)}` : `all idle`);
@@ -1288,7 +1306,7 @@ function builderPopover(v, R, now, c, BD){
       const key = r.o.i || "weapon", nm = esc(r.o.n), step = (r.o.t || [])[x.l] || 0;
       const p = step ? Math.max(4, Math.min(100, Math.round(100 * (1 - x.left / step)))) : 50;
       const endSec = now + Math.round(x.left);
-      tiles.push(`<button class="bslot${idx === 0 && freeB === 0 ? " next" : ""}" data-gonext="${key}:${x.ix}" title="See this builder in Up Next"><span class="bslot-n">${isGobJob(R, { r, x }) ? "Goblin · " : ""}${nm}</span><span class="bslot-tm mono" data-end="${endSec}">${dur(x.left)}</span><span class="bslot-bar"><i style="width:${p}%"></i></span></button>`);
+      tiles.push(`<button class="bslot${idx === 0 && freeB === 0 ? " next" : ""}" data-gonext="${key}:${x.ix}" title="See this builder in Up Next"><span class="bslot-n">${gobJob && gobJob.r === r && gobJob.x === x ? "Goblin · " : ""}${nm}</span><span class="bslot-tm mono" data-end="${endSec}">${dur(x.left)}</span><span class="bslot-bar"><i style="width:${p}%"></i></span></button>`);
     });
   }
   const ex = [];
@@ -1519,13 +1537,19 @@ document.addEventListener("click", e => {
   if (e.target.closest("[data-cat]")) { CATOPEN = !CATOPEN; render(); return; }
   if (e.target.closest("[data-nxfold]")) { NXOPEN = !NXOPEN; render(); return; }
   const ga = e.target.closest("[data-goba]");
-  if (ga) { if (ga.dataset.goba === "b" && openGobPick()) return; openGobSheet(ga.dataset.goba); return; }
+  if (ga) { if (ga.dataset.goba === "b") { if (!openGobPick()) gobOn(""); return; } openGobSheet(ga.dataset.goba); return; }
   const gp = e.target.closest("[data-gobpick]");
-  if (gp) { const [i, ix, l, left] = gp.dataset.gobpick.split(":").map(Number), P = plan(S.cur); closeGobPick(); P.gob = P.gob || {}; P.gob.b = Math.floor(Date.now() / 1000) + left; P.gob.bj = i + ":" + ix + ":" + l; savePlan(S.cur); toast("Goblin builder on " + ((BY[i] || {}).n || "that upgrade")); render(); return; }
+  if (gp) { closeGobPick(); gobOn(gp.dataset.gobpick); return; }
+  if (e.target.id === "gsFree") { closeGobPick(); gobOn(""); return; }
+  const mv = e.target.closest("[data-mvto]");
+  if (mv && TS && TS.mv) { const m = TS.mv; closeTimeSheet(); moveJob(m.from, +mv.dataset.mvto, m.key); return; }
   if (e.target.id === "gsTime") { closeGobPick(); openGobSheet("b"); return; }
   if (e.target.id === "gsCancel" || e.target.id === "gsheet") { closeGobPick(); return; }
   const gx = e.target.closest("[data-gobx]");
-  if (gx) { const P = plan(S.cur); P.gob = P.gob || {}; delete P.gob[gx.dataset.gobx]; if (gx.dataset.gobx === "b") delete P.gob.bj; savePlan(S.cur); toast(gx.dataset.gobx === "b" ? "Goblin builder removed" : "Goblin researcher removed"); render(); return; }
+  if (gx) { const P = plan(S.cur); P.gob = P.gob || {}; delete P.gob[gx.dataset.gobx];
+    // the goblin's own next pick leaves with him; his upgrade goes back on a free builder
+    if (gx.dataset.gobx === "b") { delete P.gob.bj; const v = view(S.cur), NB = v ? compute(v, Math.floor(Date.now() / 1000)).builders || 0 : 0; P.b = P.b.filter(q => q.s !== NB); if (Array.isArray(P.asg)) P.asg.length = Math.min(P.asg.length, NB); }
+    savePlan(S.cur); toast(gx.dataset.gobx === "b" ? "Goblin builder removed" : "Goblin researcher removed"); render(); return; }
   const alb = e.target.closest("[data-allead],[data-altype]");
   if (alb) { const al = alGet(); if (alb.dataset.allead) al.lead = +alb.dataset.allead; else { al.types = al.types || { b: true, l: true, p: true }; al.types[alb.dataset.altype] = !(al.types[alb.dataset.altype] !== false); } alSave(al); render(); return; }
   if (e.target.id === "btnAlSave") { saveAlerts(); return; }
@@ -1537,10 +1561,13 @@ document.addEventListener("click", e => {
     if (a === "start") {
       // starting something that was planned takes it off the plan (undo puts it back)
       const P = plan(S.cur), snap = JSON.stringify({ b: P.b, l: P.l, p: P.p });
-      let hit = false; ["b", "l", "p"].forEach(w => { const k = P[w].findIndex(q => String(q.i) === String(key) && q.l === +lv); if (k >= 0 && !hit) { P[w].splice(k, 1); hit = true; } });
+      let hit = false, slot = qb.dataset.slot !== undefined ? +qb.dataset.slot : -1;
+      ["b", "l", "p"].forEach(w => { const k = P[w].findIndex(q => String(q.i) === String(key) && q.l === +lv); if (k >= 0 && !hit) { if (w === "b" && slot < 0 && typeof P.b[k].s === "number") slot = P.b[k].s; P[w].splice(k, 1); hit = true; } });
       if (hit) savePlan(S.cur);
+      PLACE = slot >= 0 ? { tag: S.cur, i: +key, l: +lv, s: slot } : null;
       changeCopy(key, lv, (h, row, o) => { const step = (o.t || [])[h.l] || 0; h.t = -1; h.start = step; }, (row, h) => `${row.o.n} started · ${dur(h.start || 0)} (tap the time to change it)`, false, ix,
         hit ? () => { const j = JSON.parse(snap), Q = plan(S.cur); Q.b = j.b; Q.l = j.l; Q.p = j.p; savePlan(S.cur); } : null);
+      PLACE = null;
     }
     else if (a === "cancel") changeCopy(key, lv, h => { h.t = 0; }, row => `${row.o.n} upgrade cancelled`, true, ix);
     else if (a === "done") changeCopy(key, lv, h => { h.l++; h.t = 0; }, (row, h) => `${row.o.n} done · level ${h.l}`, true, ix);
@@ -1605,18 +1632,53 @@ function openTimeSheet(key, lv, name, left, ix){
   $("#tsName").textContent = name;
   $("#tsD").value = d || ""; $("#tsH").value = h || ""; $("#tsM").value = m || "";
   $("#tsErr").textContent = "";
+  $("#tsMove").innerHTML = "";
+  try {
+    const v = view(S.cur), id = +key;
+    if (v && !v.apiOnly && BY[id] && isBld(BY[id])) {
+      const I = planInfo(v, compute(v, Math.floor(Date.now() / 1000))), is = j => j.r.o.i === id && String(j.x.ix) === String(ix) && j.x.l === lv;
+      const at = I.slots.find(s => s.job && is(s.job)), jo = at ? at.job : I.over.find(is);
+      if (jo && I.N > 1) {
+        TS.mv = { from: at ? at.i : -1, key: id + ":" + jo.x.ix + ":" + jo.x.l };
+        const nm = s => s.gob ? "Goblin" : "B" + (s.i + 1);
+        $("#tsMove").innerHTML = `<div class="tsmv-t">${at ? "On <b>" + nm(at) + "</b> · move to (a busy one swaps)" : "On no builder · put on"}</div><div class="tsmv-b">` + I.slots.filter(s => s !== at).map(s => `<button type="button" data-mvto="${s.i}"><b>${nm(s)}</b><span>${s.job ? esc(s.job.r.o.n) : "free"}</span></button>`).join("") + `</div>`;
+      }
+    }
+  } catch(_) {}
   $("#tsheet").classList.add("show");
 }
 // goblin builder: pick which running upgrade he's on; he counts as a builder until it's done
 function openGobPick(){
   const v = view(S.cur); if (!v || v.apiOnly) return false;
-  const R = compute(v, Math.floor(Date.now() / 1000)), jobs = [];
-  R.rows.forEach(r => { if (r.o.i && isBld(r.o)) r.inst.forEach(x => { if (x.up) jobs.push({ r, x }); }); });
+  const R = compute(v, Math.floor(Date.now() / 1000)), I = planInfo(v, R);
+  const jobs = I.over.map(j => ({ j, on: "No builder" })).concat(I.slots.filter(s => s.job).map(s => ({ j: s.job, on: "B" + (s.i + 1) })));
   if (!jobs.length) return false;
-  jobs.sort((a, b) => a.x.left - b.x.left);
-  $("#gsList").innerHTML = jobs.map(({ r, x }) => `<button type="button" data-gobpick="${r.o.i}:${x.ix}:${x.l}:${Math.round(x.left)}"><span>${esc(r.o.n)} <span class="mono">${x.l} → ${x.l + 1}</span></span><span class="mono">${dur(x.left)}</span></button>`).join("");
+  $("#gsList").innerHTML = jobs.map(({ j: { r, x }, on }) => `<button type="button" data-gobpick="${r.o.i}:${x.ix}:${x.l}"><span><small>${on}</small> ${esc(r.o.n)} <span class="mono">${x.l} → ${x.l + 1}</span></span><span class="mono">${dur(x.left)}</span></button>`).join("");
   $("#gsheet").classList.add("show");
   return true;
+}
+// add the goblin builder as builder 7, on the upgrade picked (taken off the builder it was on) or free
+function gobOn(key){
+  const v = view(S.cur); if (!v || v.apiOnly) return;
+  const R = compute(v, Math.floor(Date.now() / 1000)), NB = R.builders || 0, P = plan(S.cur);
+  planInfo(v, R); // makes sure every builder's upgrade is saved first
+  P.gob = P.gob || {}; if (!(P.gob.b === 1 || P.gob.b > Date.now() / 1000)) P.gob.b = 1; delete P.gob.bj;
+  P.asg = (P.asg || []).map(k => k === key ? "" : k);
+  while (P.asg.length < NB) P.asg.push("");
+  P.asg[NB] = key || "";
+  savePlan(S.cur);
+  toast(key ? "Goblin builder on " + ((BY[+key.split(":")[0]] || {}).n || "that upgrade") : "Goblin builder added");
+  render();
+}
+// move an upgrade to another builder; if that builder was busy, the two swap
+function moveJob(from, to, key){
+  const P = plan(S.cur); P.asg = P.asg || [];
+  const other = P.asg[to] || "";
+  P.asg[to] = key;
+  if (from >= 0) P.asg[from] = other;
+  savePlan(S.cur);
+  toast(((BY[+key.split(":")[0]] || {}).n || "Upgrade") + " moved to " + (to >= (compute(view(S.cur), Math.floor(Date.now() / 1000)).builders || 0) ? "the goblin" : "B" + (to + 1)));
+  render();
 }
 function closeGobPick(){ $("#gsheet").classList.remove("show"); }
 // goblin builder / researcher: put in how long he stays, saved with the plan as an end time
@@ -1748,7 +1810,8 @@ function changeCopy(key, lvAt, fn, msg, wantUp, ixAt, onUndo){
   // the exact copy that was tapped; fall back to any copy at that level in the same state
   const ok = h => h && h.l === +lvAt && h.l < row.M && (wantUp ? isUp(h) : !isUp(h));
   const ixn = ixAt === undefined || ixAt === "" ? -1 : +ixAt;
-  const pick = (ixn >= 0 && ok(arr[ixn])) ? arr[ixn] : arr.filter(ok)[0]; if (!pick) return;
+  const pick = (ixn >= 0 && ok(arr[ixn])) ? arr[ixn] : arr.filter(ok)[0];
+  if (!pick) { toast(wantUp ? row.o.n + " isn't upgrading anymore" : "No " + row.o.n + " at level " + lvAt + " yet"); return; }
   fn(pick, row, o);
   if (pick.t === -1) { pick.t = age + (pick.start || 0); if (!pick.start) { pick.l++; pick.t = 0; } }
   const raw = serialize(v);

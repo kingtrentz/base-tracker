@@ -259,6 +259,13 @@ def _pick_next_for_slot(kind: str, is_squad: bool, fin_item: dict, v: dict, plan
     if kind == "b":
         pins = plan.get("pins") or []
         bq = [q for q in (plan.get("b") or []) if valid_q(q)]
+        # fixed builders: the builder this upgrade is on (plan "asg", "id:copy:level") has its own next pick
+        asg = plan.get("asg") or []
+        on = [n for n, k in enumerate(asg) if str(k).split(":")[0] == str(fin_item.get("i"))]
+        for n in on:
+            for q in bq:
+                if q.get("s") == n:
+                    return by_id[q["i"]], q["l"]
         # If this finishing building matches a pinned slot, prefer queued item matching that pin (never an unpicked suggestion)
         matched_pin = next((p for p in pins if _pin_match(p, fin_item)), "")
         if matched_pin:

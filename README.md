@@ -18,10 +18,12 @@ Clash of Clans base progress tracker for two accounts (KingTrents and Khnum-Atum
 - KingTrents only: real-looking lightning strikes near the bottom of the screen in place of the floating ember dots: jagged forked bolts drawn on a canvas (`#boltCv`), a quick flash, re-flash and fade with a soft gold glow, every 2 to 5 seconds at a random spot. Nothing runs between strikes, while the tab is hidden, on the other account or with reduced motion. Khnum-Atum~ra keeps the ember dots.
 - Account header: the name is the big line and "Town Hall 19 · updated …" sits under it (both accounts). KingTrents shows as his in-game name, KingTrents⚡ (`INGAME`); its account pill reads KingTrents⚡ too.
   - One line per builder, the lab (troops, spells, sieges and squads together) and the pet house: what it's on, a "next" dropdown and a "stays on" lane.
+  - Fixed builders (Dec 2, 2026): B1 to B6 are real builders. Each keeps the upgrade it is on until that upgrade finishes, and each keeps its own next pick. The ↑ on a builder starts its pick on that builder. Tap a builder's upgrade time to move it to another builder (moving onto a busy one swaps them). Slots are saved per account in the plan (`asg`, "id:index:level").
   - Next never auto-picks. The suggestion is only listed first.
   - "⚠ N need a next" shows when a busy builder or lab has nothing picked.
   - Small "+ goblin builder" and "+ goblin researcher" links add a countdown for the goblin helpers.
-  - "+ goblin builder" asks which running upgrade he is on (or "set a time instead"). That upgrade moves to the Goblin row, the builder count goes up by one (top pill too, its tile reads "Goblin · ..."), and the goblin leaves when that upgrade finishes. Only B1 to B6 get the "needs a next" warning (Nov 27, 2026).
+  - "+ goblin builder" adds a 7th fixed builder that works like B1 to B6 (Dec 2, 2026). It asks which running upgrade he is on, or "Nothing yet". He gets his own row with a next pick and ↑, the count goes up by one (top pill too, its tile reads "Goblin · ..."), and he stays until you tap ✕ on "Goblin builder · here until you remove him".
+  - Picking a next adds it after the other picks, so a pick that depends on another builder's upgrade isn't dropped. If ↑ can't start a pick yet (level not reached, or the job stopped), a short message says why.
   - No queues in Next for any slot (builders, lab, pets, goblins). Each slot only has its next and lane dropdowns (Nov 26, 2026).
 - Look: gold and black. Black page (#0d0b08), dark cards (#17140e), gold accent (#f5a524). One gradient (#fde68a > #f5a524 > #c2410c) on every progress bar, the town hall ring, Paste, the active tab and the account pill. The town hall picture in the ring is unchanged. Light mode (☀/☾) has a matching cream and gold version. TH16 to TH18 still get their own tints; both accounts are TH19 (Nov 26, 2026).
 - Push alerts: when a builder or lab frees up, and when an upgrade finishes ("X upgraded to level N. Next upgrade: Lvl M Y").
@@ -47,3 +49,4 @@ Clash of Clans base progress tracker for two accounts (KingTrents and Khnum-Atum
 - PR #13 Next moved above the tabs, right under the overall card; flickering lightning bolts replace the ember dots on KingTrents
 - PR #14 real-looking lightning strikes replace the bolt icons on KingTrents
 - PR #15 goblin builder tied to the upgrade he is on, so a finished upgrade shows its builder free and the goblin counts as an extra builder
+- Fixed builders: B1 to B6 keep their upgrade and next pick, move/swap from the time sheet, goblin builder is a 7th builder that stays until removed; alerts use the finishing builder's next pick
