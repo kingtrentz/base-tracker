@@ -176,7 +176,31 @@ def _load_game_data(token: str) -> dict:
     return {"items": [], "merges": {}, "top": 19}
 
 
-def _parse_export(raw_json: dict, by_id: dict, now: float):
+# Helpers (max level), switched on in the tracker's Next section and saved in the plan as
+# help = {"b": builder slot, "bAt": ts, "l": 1, "lAt": ts}: Builder's Apprentice takes 8h a day off the upgrade on that
+# builder, Lab Assistant 12h a day off lab research. Same math as the tracker (helpEnd in build/template.html).
+HELP_F = {"b": 24 / 32, "l": 24 / 36}
+
+
+def _help_end(o: dict, ix: int, lvl: int, raw_end: float, exported: float, plan: dict) -> float:
+    H = plan.get("help") or {}
+    k = ""
+    if o.get("k") == "l" and H.get("l"):
+        k = "l"
+    elif isinstance(H.get("b"), int) and _kind(o) == "b":
+        asg = plan.get("asg") or []
+        b = H["b"]
+        if b < len(asg) and str(asg[b]) == f"{o['i']}:{ix}:{lvl}":
+            k = "b"
+    if not k:
+        return raw_end
+    t = o.get("t") or []
+    full = t[lvl] if 0 <= lvl < len(t) and t[lvl] else 0
+    a = min(raw_end, max(exported, H.get(k + "At") or 0, raw_end - full))
+    return round(a + (raw_end - a) * HELP_F[k])
+
+
+def _parse_export(raw_json: dict, by_id: dict, now: float, plan: dict = None):
     inst = {}
     th = 0
     for k, v in raw_json.items():
@@ -196,6 +220,14 @@ def _parse_export(raw_json: dict, by_id: dict, now: float):
                 arr.append({"l": e.get("lvl", 0) or 0, "t": e.get("timer", 0) or 0})
     ts = raw_json.get("timestamp") or int(now)
     age = now - ts
+    # helper time: shorten the timers the apprentice / lab assistant are counted on
+    if plan:
+        exported = raw_json.get("exported") or ts
+        for iid, arr in inst.items():
+            o = by_id[iid]
+            for ix, h in enumerate(arr):
+                if h["t"] > 0:
+                    h["t"] = _help_end(o, ix, h["l"], ts + h["t"], exported, plan) - ts
     # Settle already-finished upgrades, keeping a note of each one for the "upgraded" push
     done = []
     for iid, arr in inst.items():
@@ -399,9 +431,9 @@ def check_and_send(log=print) -> int:
         raw_b, _ = _gh_get_file(f"data/{tag[1:]}.json", token)
         if not raw_b:
             continue
-        v = _parse_export(json.loads(raw_b.decode("utf-8")), by_id, now)
         plan_b, _ = _gh_get_file(f"data/plan_{tag[1:]}.json", token)
         plan = json.loads(plan_b.decode("utf-8")) if plan_b else {}
+        v = _parse_export(json.loads(raw_b.decode("utf-8")), by_id, now, plan)
 
         for iid, arr in v["inst"].items():
             o = by_id.get(iid)
