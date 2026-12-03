@@ -31,6 +31,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:10px;ma
 h1{font-size:19px;margin:0;font-weight:700;letter-spacing:-.01em}
 h1 span{color:var(--acc)}
 button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer}
+/* No double-tap zoom on fast taps (pinch zoom still works), same as the golf tracker. */
+html,button,a,summary,label,select,input,[data-ed],[data-edc],[data-wl],.sec .head,.more,.chip{touch-action:manipulation}
 button.pri{background:var(--grad);color:var(--on-acc);border-color:transparent;font-weight:600}
 button:active{transform:scale(.98)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
@@ -458,6 +460,11 @@ body{background:transparent}
 .sl-tm{flex:none;font-size:12.5px;font-weight:700;color:var(--warn)}
 .sl-more{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--mut);padding:2px 0 0 52px}
 .sl-f{display:flex;align-items:center;gap:6px;margin-top:5px}
+.sl-top{display:flex;align-items:center;gap:6px} .sl-top .sl-now{flex:1;min-width:0}
+.hlp{flex:none;border:0;border-radius:999px;padding:2px 7px;font-family:inherit;font-size:10.5px;font-weight:700;background:var(--soft);color:var(--mut);opacity:.75;cursor:pointer;white-space:nowrap}
+.hlp.on{background:var(--accs);color:var(--acc);opacity:1}
+.bsrt{flex:none;border:0;border-radius:999px;padding:2px 8px;font-family:inherit;font-size:11px;font-weight:600;background:var(--soft);color:var(--mut);cursor:pointer}
+.bsrt.on{background:var(--accs);color:var(--acc)}
 .sl-s{flex:1.5;min-width:0;display:flex;align-items:center;gap:5px;background:var(--soft);border-radius:8px;padding:0 0 0 8px}
 .sl-s.sl-p{flex:1}
 .sl-s > span{flex:none;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
@@ -681,8 +688,13 @@ const API_GROUPS = { Heroes: 1, Pets: 1, Troops: 1, Spells: 1, Sieges: 1, Squads
 const BYNAME = {}; DATA.items.forEach(o => { if (API_GROUPS[o.g]) BYNAME[norm(o.n)] = o.i; });
 function settle(v, now){
   if (!v || v.apiOnly) return v;
-  const age = now - v.ts; let n = 0;
-  for (const arr of Object.values(v.inst)) for (const h of arr) if (h.t > 0 && h.t <= age) { h.l++; h.t = 0; n++; }
+  const age = now - v.ts, BO = {}; let n = 0;
+  boosted().forEach(x => BO[x.i] = x);
+  for (const [id, arr] of Object.entries(v.inst)) arr.forEach((h, ix) => {
+    if (!(h.t > 0)) return;
+    const o = BO[+id] || BY[+id], done = h.t <= age || (o && helpEnd(v, o, ix, h.l, v.ts + h.t).end <= now);
+    if (done) { h.l++; h.t = 0; n++; }
+  });
   v.autoDone = n; return v;
 }
 function view(tag){
@@ -821,6 +833,19 @@ function boosted(){
 }
 // Supercell, Clash of Titans update (TH19): "up to 150 Walls upgradable to level 20"; the rest top out one level lower
 const WALL_CAP = { 19: 150 };
+// Helpers (max level): Builder's Apprentice 8x for 1h a day = 8h off a day on one builder, Lab Assistant 12x = 12h off a day.
+// Saved in the plan as help = { b: builder slot, bAt, l: 1, lAt }. A helped upgrade runs at 24/(24+8) or 24/(24+12) of real
+// time from the latest of: when it started, when the helper was switched on, or the game export (which already counts past use).
+const HELP_H = { b: 8, l: 12 }, HELP_F = { b: 24 / 32, l: 24 / 36 };
+function helpEnd(v, o, ix, l, rawEnd){
+  const P = S.plan[v.tag] || {}, H = P.help || {};
+  let k = "";
+  if (o.k === "l" && H.l) k = "l";
+  else if (typeof H.b === "number" && isBld(o) && (P.asg || [])[H.b] === o.i + ":" + ix + ":" + l) k = "b";
+  if (!k) return { end: rawEnd, k };
+  const full = (o.t || [])[l] || 0, a = Math.min(rawEnd, Math.max(v.exp || v.ts, H[k + "At"] || 0, rawEnd - full));
+  return { end: Math.round(a + (rawEnd - a) * HELP_F[k]), k };
+}
 function compute(v, now){
   const t = Math.min(Math.max(v.th, 1), DATA.top || 18);
   const owned = id => (v.inst[id] || []).length;
@@ -845,13 +870,16 @@ function compute(v, now){
       if (isWall) { r = sum(o.co, l+1, Mi); tot = sum(o.co, 1, Mi); }
       if (o.k === "e") { r = M - l; tot = M; const ore = sumOre(o.co, l+1, M); row.ore = row.ore.map((x, j) => x + ore[j]); }
       else row.cost += sum(o.co, l+1, Mi);
-      if (h && h.t && l < M) {
+      const he = h && h.t && l < M ? helpEnd(v, o, h.ix, l, v.ts + h.t) : null;
+      const x = { l, r, M: Mi, up: !!(h && h.t && l < M), left: h && h.t ? Math.max(0, he ? he.end - now : h.t - age) : 0, ix: h ? h.ix : -1, rend: h && h.t ? v.ts + h.t : 0, hk: he ? he.k : "" };
+      if (he) {
         const left = Math.max(0, h.t - age);
         if (!isWall && o.k !== "e") { r = r - (o.t[l] || 0) + left; row.cost -= o.co[l] || 0; }
+        x.r = r;
         row.up.push(l + 1);
-        ups.push({ id: o.i, name: o.n, to: l + 1, end: v.ts + h.t, cat });
+        ups.push({ id: o.i, name: o.n, to: l + 1, end: he.end, cat, x });
       }
-      row.inst.push({ l, r, M: Mi, up: !!(h && h.t && l < M), left: h && h.t ? Math.max(0, h.t - age) : 0, ix: h ? h.ix : -1 });
+      row.inst.push(x);
       row.rem += r; row.tot += tot;
     }
     C.rem += row.rem; C.tot += row.tot; C.upn += row.upn;
@@ -1015,6 +1043,11 @@ function planInfo(v, R){
         || reg.find(s => pinMatch(s.pin, j.r.o)) || reg.find(s => !s.pin) || reg[0] || free[0];
       if (s) { s.job = j; P.asg[s.i] = jk(j); changed = true; } else over.push(j);
     });
+    const HB = (P.help || {}).b, hs = typeof HB === "number" ? slots.find(s => s.i === HB) : null;
+    if (hs && hs.job && !hs.job.x.hk && hs.job.x.rend) {
+      const x = hs.job.x, he = helpEnd(v, hs.job.r.o, x.ix, x.l, x.rend);
+      if (he.k) { x.left = Math.max(0, he.end - Math.floor(Date.now() / 1000)); x.hk = he.k; const u = R.ups.find(u => u.x === x); if (u) u.end = he.end; }
+    }
     slots.forEach(s => { if (s.job) { s.free = s.job.x.left; if (s.job.r.n === 1) lastEnd[s.job.r.o.i] = s.job.x.left; } });
   }
   if (changed) savePlan(S.cur);
@@ -1026,7 +1059,7 @@ function planInfo(v, R){
     if (!cand.length) cand = slots.filter(s => !s.extra);
     if (!cand.length) cand = slots;
     const s = cand.length ? cand.reduce((a, b) => b.free < a.free ? b : a) : null;
-    const start = Math.max(s ? s.free : 0, r.n === 1 ? (lastEnd[q.i] || 0) : 0), end = start + t;
+    const start = Math.max(s ? s.free : 0, r.n === 1 ? (lastEnd[q.i] || 0) : 0), end = start + (s && s.i === (P.help || {}).b ? Math.round(t * HELP_F.b) : t);
     if (s) { s.free = end; s.q.push(qi); }
     if (r.n === 1) lastEnd[q.i] = end;
     return { q, qi, r, t, co, start, end, slot: s ? s.i : -1 };
@@ -1057,7 +1090,7 @@ function planInfo(v, R){
   const lq = P.l.map((q, qi) => {
     const r = rowBy[q.i], t = (r.o.t || [])[q.l] || 0, co = (r.o.co || [])[q.l] || 0;
     const s = labSlots[0];
-    const start = s.free, end = start + t;
+    const start = s.free, end = start + ((P.help || {}).l ? Math.round(t * HELP_F.l) : t);
     s.free = end; s.q.push(qi);
     return { q, qi, r, t, co, start, end, slotName: s.kind === "sq" ? "Squads" : "Lab" };
   });
@@ -1150,7 +1183,8 @@ function nextSection(v, R, now){
     const extra = (o.more || []).map(jx => `<div class="sl-more" data-job="${jx.r.o.i}:${jx.x.ix}"><span>Goblin · ${esc(jx.r.o.n)} <span class="mono">${jx.x.l} → ${jx.x.l + 1}</span></span><span class="mono" data-end="${now + Math.round(jx.x.left)}">${dur(jx.x.left)}</span></div>`).join("");
     const jobKey = j => ` data-job="${j.r.o.i || "weapon"}:${j.x.ix}"`;
     const sels = (o.nextSel || o.pinSel) ? `<div class="sl-f">${o.nextSel ? `<label class="sl-s${o.warn ? " warn" : ""}"${o.warn ? ` title="Working with nothing picked next"` : ""}><span>${o.warn ? "⚠ next" : "next"}</span>${o.nextSel}</label>` : ""}${o.pinSel ? `<label class="sl-s sl-p"><span>on</span>${o.pinSel}</label>` : ""}${startBtn}</div>` : "";
-    return `<div class="slot${o.job ? "" : " isfree"}" id="${o.id}"${o.job ? jobKey(o.job) : ""}>${nowHtml}${extra}${o.gobFree ? `<div class="sl-more"><span>Goblin · <span class="gfree">free now</span></span></div>` : ""}${sels}</div>`;
+    const hc = o.help ? `<button type="button" class="hlp${o.help.on ? " on" : ""}" data-help="${o.help.k}" data-helpn="${o.name}" title="${o.help.k === "l" ? "Lab assistant" : "Builder's apprentice"}: tap to ${o.help.on ? "turn off" : "count it here"}">${o.help.k === "l" ? 12 : 8}x${o.help.on ? ` · -${HELP_H[o.help.k === "l" ? "l" : "b"]}h/day` : ""}</button>` : "";
+    return `<div class="slot${o.job ? "" : " isfree"}" id="${o.id}"${o.job ? jobKey(o.job) : ""}>${hc ? `<div class="sl-top">${nowHtml}${hc}</div>` : nowHtml}${extra}${o.gobFree ? `<div class="sl-more"><span>Goblin · <span class="gfree">free now</span></span></div>` : ""}${sels}</div>`;
   };
   const nextSel = (attr, pred, pin, cq, auto) => {
     const cur = cq ? cq.i + ":" + cq.l : "";
@@ -1163,6 +1197,7 @@ function nextSection(v, R, now){
     if (cq) return { i: cq.i, l: cq.l, ix: -1 };
     return null;
   };
+  const HLP = plan(S.cur).help || {};
   const G = R.gob || {}, gobLine = (k, lbl) => G[k]
     ? `<div class="gobl"><span>${lbl}${G[k] > 1 ? ` · here <span class="mono" data-end="${G[k]}">${dur(G[k] - now)}</span>` : " · here until you remove him"}</span><button type="button" data-gobx="${k}" title="Remove">✕</button></div>`
     : `<button type="button" class="goba" data-goba="${k}">+ ${lbl.toLowerCase()}</button>`;
@@ -1178,16 +1213,18 @@ function nextSection(v, R, now){
       const its = R.rows.filter(r => isBld(r.o) && r.o.g !== "Heroes" && (r.rem > 0 || "i:" + r.o.i === sel)).map(r => r.o).sort((a, b) => a.n.localeCompare(b.n));
       return opt("", "Anything", sel) + `<optgroup label="A group">${gs.map(g => opt("g:" + g, g, sel)).join("")}</optgroup><optgroup label="One building">${its.map(x => opt("i:" + x.i, x.n, sel)).join("")}</optgroup>`;
     };
-    const cards = I.slots.map(s => {
+    // display order only: builders stay fixed, "by time" just lists them soonest free first
+    const shown = S.bsort ? I.slots.slice().sort((a, b) => (a.job ? a.job.x.left : 0) - (b.job ? b.job.x.left : 0) || a.i - b.i) : I.slots;
+    const cards = shown.map(s => {
       const qe = s.q.length ? I.bq[s.q[0]] : null, cq = qe ? qe.q : null, auto = cq ? null : s.auto;
-      return slotCard({ id: "nx-b" + s.i, name: s.gob ? "Goblin" : "B" + (s.i + 1), job: s.job, slot: s.i,
+      return slotCard({ id: "nx-b" + s.i, name: s.gob ? "Goblin" : "B" + (s.i + 1), job: s.job, slot: s.i, help: { k: "b:" + s.i, on: HLP.b === s.i },
         nextSel: nextSel(`data-bnext="${s.i}"`, isBld, s.pin, cq, auto),
         pinSel: `<select class="pin${s.pin ? " on" : ""}" data-pin="${s.i}">${pinOpts(s.pin)}</select>`,
         start: startOf(cq, auto, s.job ? s.job.x.left : 0), warn: s.job && !cq });
     }).join("");
     // more upgrades running than builders: the extra one is on no builder until it's moved or the goblin is added
     const overH = I.over.length ? `<div class="nxover">${I.over.length} more running than you have builders${G.b ? "" : ". Add the goblin builder"} or tap one to move it.</div>` + I.over.map((j, k) => slotCard({ id: "nx-o" + k, name: "No builder", job: j })).join("") : "";
-    h += `<div class="sec open nxsec"><div class="head"><span class="nm">Builders</span><span class="pc">${I.slots.filter(s => !s.job).length}/${I.N} free</span></div><div class="body">${cards}${overH}${gobLine("b", "Goblin builder")}</div></div>`;
+    h += `<div class="sec open nxsec"><div class="head"><span class="nm">Builders</span><button type="button" class="bsrt${S.bsort ? " on" : ""}" data-bsort="1" title="Order the list (builders keep their upgrades)">${S.bsort ? "by time" : "by builder"}</button><span class="pc">${I.slots.filter(s => !s.job).length}/${I.N} free</span></div><div class="body">${cards}${overH}${gobLine("b", "Goblin builder")}</div></div>`;
   }
   // Lab + Squads
   {
@@ -1198,7 +1235,7 @@ function nextSection(v, R, now){
     };
     const cards = I.labSlots.map(s => {
       const qe = s.q.length ? I.lq[s.q[0]] : null, cq = qe ? qe.q : null, auto = cq ? null : s.auto;
-      return slotCard({ id: "nx-l" + s.i, name: s.label, job: s.jobs[0], more: s.jobs.slice(1), gobFree: !!G.l && s.jobs.length === 1,
+      return slotCard({ id: "nx-l" + s.i, name: s.label, job: s.jobs[0], help: { k: "l", on: !!HLP.l }, more: s.jobs.slice(1), gobFree: !!G.l && s.jobs.length === 1,
         nextSel: nextSel(`data-lnext="${s.i}"`, isLab, s.pin, cq, auto),
         pinSel: `<select class="pin${s.pin ? " on" : ""}" data-lpin="${s.i}">${labPinOpts(s.pin)}</select>`,
         start: startOf(cq, auto, s.jobs.length ? s.jobs[0].x.left : 0), warn: s.jobs.length && !cq });
@@ -1536,6 +1573,12 @@ document.addEventListener("click", e => {
   if (tb) { if (EDIT) finishEdit(); BOPEN = false; NXOPEN = false; CATOPEN = false; MAXOPEN = false; S.go = {}; S.tab = tb.dataset.tab; store.set(S); render(); return; }
   if (e.target.closest("[data-cat]")) { CATOPEN = !CATOPEN; render(); return; }
   if (e.target.closest("[data-nxfold]")) { NXOPEN = !NXOPEN; render(); return; }
+  if (e.target.closest("[data-bsort]")) { S.bsort = !S.bsort; store.set(S); render(); return; }
+  const hb = e.target.closest("[data-help]");
+  if (hb) { const P = plan(S.cur), H = P.help = P.help || {}, k = hb.dataset.help, now = Math.floor(Date.now() / 1000);
+    if (k === "l") { if (H.l) { delete H.l; delete H.lAt; toast("Lab assistant off"); } else { H.l = 1; H.lAt = now; toast("Lab assistant on · 12h off a day"); } }
+    else { const i = +k.slice(2); if (H.b === i) { delete H.b; delete H.bAt; toast("Apprentice off"); } else { H.b = i; H.bAt = now; toast("Apprentice on " + hb.dataset.helpn + " · 8h off a day"); } }
+    savePlan(S.cur); render(); return; }
   const ga = e.target.closest("[data-goba]");
   if (ga) { if (ga.dataset.goba === "b") { if (!openGobPick()) gobOn(""); return; } openGobSheet(ga.dataset.goba); return; }
   const gp = e.target.closest("[data-gobpick]");
@@ -1548,7 +1591,7 @@ document.addEventListener("click", e => {
   const gx = e.target.closest("[data-gobx]");
   if (gx) { const P = plan(S.cur); P.gob = P.gob || {}; delete P.gob[gx.dataset.gobx];
     // the goblin's own next pick leaves with him; his upgrade goes back on a free builder
-    if (gx.dataset.gobx === "b") { delete P.gob.bj; const v = view(S.cur), NB = v ? compute(v, Math.floor(Date.now() / 1000)).builders || 0 : 0; P.b = P.b.filter(q => q.s !== NB); if (Array.isArray(P.asg)) P.asg.length = Math.min(P.asg.length, NB); }
+    if (gx.dataset.gobx === "b") { delete P.gob.bj; const v = view(S.cur), NB = v ? compute(v, Math.floor(Date.now() / 1000)).builders || 0 : 0; P.b = P.b.filter(q => q.s !== NB); if (Array.isArray(P.asg)) P.asg.length = Math.min(P.asg.length, NB); if (P.help && P.help.b === NB) { delete P.help.b; delete P.help.bAt; } }
     savePlan(S.cur); toast(gx.dataset.gobx === "b" ? "Goblin builder removed" : "Goblin researcher removed"); render(); return; }
   const alb = e.target.closest("[data-allead],[data-altype]");
   if (alb) { const al = alGet(); if (alb.dataset.allead) al.lead = +alb.dataset.allead; else { al.types = al.types || { b: true, l: true, p: true }; al.types[alb.dataset.altype] = !(al.types[alb.dataset.altype] !== false); } alSave(al); render(); return; }
